@@ -1,0 +1,11 @@
+# Node/Python artifacts (this project is static)
+__pycache__/
+*.pyc
+.env
+.DS_Store
+
+# VSCode
+.vscode/
+
+# GitHub Pages build branch
+gh-pages/
