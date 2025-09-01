@@ -1,294 +1,176 @@
+// Frontend-only chatbot: clean single-file implementation
+const DEFAULT_UNKNOWN = 'Maaf, saya tidak mengerti. Pertanyaan anda tidak tersedia di database!';
 
-// Frontend-only chatbot: responses are embedded from the original Prolog DB
-function sendMessage() {
-    let inputField = document.getElementById("user-input");
-    let userText = inputField.value.trim();
-    if (userText === "") return;
+const $ = id => document.getElementById(id);
 
-    // Improved script.js: frontend fuzzy chatbot with learning
-    const DEFAULT_UNKNOWN = 'Maaf, saya tidak mengerti. Pertanyaan anda tidak tersedia di database!';
+function appendMessage(text, sender) {
+  const chatBox = $('chat-box');
+  if (!chatBox) return;
+  const div = document.createElement('div');
+  div.className = `chat-message ${sender}`;
+  div.innerText = text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
 
-    // Small helper
-    const $ = id => document.getElementById(id);
+function normalize(s) {
+  return (s || '').toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
 
-    function appendMessage(text, sender) {
-        const chatBox = $('chat-box');
-        const div = document.createElement('div');
-        div.className = `chat-message ${sender}`;
-        div.innerText = text;
-        chatBox.appendChild(div);
-        chatBox.scrollTop = chatBox.scrollHeight;
+const RESPONSES = new Map([
+  ["halo", "Halo! Ada yang bisa saya bantu?"],
+  ["siapa kamu", "Saya adalah chatbot berbasis Prolog."],
+  ["siapa anda", "Saya adalah chatbot berbasis Prolog."],
+  ["apa kabar", "Saya tidak punya emosi, tapi saya selalu siap membantu."],
+  ["terima kasih", "Sama-sama! Jika butuh bantuan lagi, tanya saja."],
+  ["apa itu chatbot", "Chatbot adalah program komputer yang dirancang untuk berinteraksi dengan manusia."],
+  ["siapa pembuatmu", "Saya dibuat oleh R."],
+  ["kamu bisa apa", "Saya bisa membantu anda dalam hal apapun, tanyakan saja!"],
+  ["kamu suka apa", "Saya tidak punya emosi, jadi saya tidak bisa suka atau tidak suka."],
+  ["pusing", "Mungkin anda kekurangan cairan, minum air putih ya!"],
+  ["mual", "Mungkin anda makan terlalu banyak, istirahat sejenak ya!"],
+  ["saya lapar", "Mungkin anda perlu makan, jangan lupa makan ya!"],
+  ["saya haus", "Mungkin anda kekurangan cairan, minum air putih ya!"],
+  ["saya capek", "Mungkin anda perlu istirahat, istirahat sejenak ya!"],
+  ["saya stres", "Mungkin anda perlu istirahat, istirahat sejenak ya!"],
+  ["saya sedih", "Mungkin anda perlu istirahat, istirahat sejenak ya!"],
+  ["saya senang", "Senang mendengarnya!"],
+  ["saya bosan", "Mungkin anda perlu istirahat, istirahat sejenak ya!"],
+  ["saya ingin tidur", "Mungkin anda perlu istirahat, istirahat sejenak ya!"],
+  ["saya ingin makan", "Mungkin anda perlu makan, jangan lupa makan ya!"],
+  ["saya ingin minum", "Mungkin anda kekurangan cairan, minum air putih ya!"],
+  ["saya ingin bermain", "Anda ingin bermain apa?"],
+  ["tidak tahu", "Anda tidak tahu apa?"],
+  ["saya tidak tahu", "Anda tidak tahu apa?"],
+  ["game", "Anda ingin bermain game?"],
+  ["ya", "ok"],
+  ["ok", "ya"],
+  ["oke", "ya"],
+  ["tidak", "Baiklah"],
+]);
+
+let LEARNED = new Map();
+
+function loadLearnedFromLocalStorage() {
+  try {
+    const raw = localStorage.getItem('chatbot_learned');
+    if (!raw) return;
+    const obj = JSON.parse(raw);
+    Object.keys(obj).forEach(k => LEARNED.set(k, obj[k]));
+  } catch (e) { console.warn(e); }
+}
+
+function saveLearnedToLocalStorage() {
+  try { localStorage.setItem('chatbot_learned', JSON.stringify(Object.fromEntries(LEARNED))); } catch (e) { console.warn(e); }
+}
+
+async function loadLearnedJson() {
+  try {
+    const res = await fetch('learned.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const obj = await res.json();
+    Object.keys(obj).forEach(k => { if (!LEARNED.has(k)) LEARNED.set(k, obj[k]); });
+  } catch (e) { /* ignore */ }
+}
+
+let fuse = null;
+function buildFuse() {
+  const keys = Array.from(new Set([...RESPONSES.keys(), ...LEARNED.keys()]));
+  const list = keys.map(k => ({ k }));
+  if (typeof Fuse !== 'undefined') {
+    try { fuse = new Fuse(list, { keys: ['k'], threshold: 0.4, distance: 100 }); } catch (e) { fuse = null; }
+  } else fuse = null;
+}
+
+function getReply(raw) {
+  const key = normalize(raw);
+  if (!key) return DEFAULT_UNKNOWN;
+
+  if (LEARNED.has(key)) return LEARNED.get(key);
+  if (RESPONSES.has(key)) return RESPONSES.get(key);
+
+  for (const w of key.split(' ')) {
+    if (LEARNED.has(w)) return LEARNED.get(w);
+    if (RESPONSES.has(w)) return RESPONSES.get(w);
+  }
+
+  if (fuse) {
+    const r = fuse.search(key, { limit: 1 });
+    if (r && r.length) {
+      const m = r[0].item.k;
+      if (LEARNED.has(m)) return LEARNED.get(m);
+      if (RESPONSES.has(m)) return RESPONSES.get(m);
     }
+  }
 
-    function sendMessage() {
-        const input = $('user-input');
-        // Clean frontend-only chatbot implementing fuzzy matching and local learning
-        const DEFAULT_UNKNOWN = 'Maaf, saya tidak mengerti. Pertanyaan anda tidak tersedia di database!';
+  return DEFAULT_UNKNOWN;
+}
 
-        const $ = id => document.getElementById(id);
+function askToTeach(original) {
+  if (!confirm('Saya tidak tahu jawaban untuk: "' + original + '". Mau mengajari saya jawaban untuk itu?')) return;
+  const answer = prompt('Masukkan jawaban untuk: "' + original + '"');
+  if (!answer) return;
+  const key = normalize(original);
+  LEARNED.set(key, answer);
+  saveLearnedToLocalStorage();
+  buildFuse();
+  appendMessage('Terima kasih, saya sudah belajar: "' + original + '" → "' + answer + '"', 'bot');
+}
 
-        function appendMessage(text, sender) {
-            const chatBox = $('chat-box');
-            const div = document.createElement('div');
-            div.className = `chat-message ${sender}`;
-            div.innerText = text;
-            chatBox.appendChild(div);
-            chatBox.scrollTop = chatBox.scrollHeight;
-        }
+function exportLearnedFile() {
+  const blob = new Blob([JSON.stringify(Object.fromEntries(LEARNED), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'learned.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
 
-        function sendMessage() {
-            const input = $('user-input');
-            const raw = input.value.trim();
-            if (!raw) return;
-            appendMessage(raw, 'user');
+function importLearnedFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const obj = JSON.parse(e.target.result);
+      Object.keys(obj).forEach(k => LEARNED.set(k, obj[k]));
+      saveLearnedToLocalStorage(); buildFuse();
+      appendMessage('Imported learned data (' + Object.keys(obj).length + ' entries).', 'bot');
+    } catch (err) { appendMessage('Gagal mengimpor file: ' + err.message, 'bot'); }
+  };
+  reader.readAsText(file);
+}
 
-            const reply = getReply(raw);
-            appendMessage(reply, 'bot');
+function setupUiExtras() {
+  const container = document.querySelector('.chat-container');
+  if (!container) return;
+  const panel = document.createElement('div'); panel.style.display = 'flex'; panel.style.gap = '6px'; panel.style.padding = '6px';
+  const exportBtn = document.createElement('button'); exportBtn.type = 'button'; exportBtn.innerText = 'Export learned'; exportBtn.onclick = exportLearnedFile;
+  const importInput = document.createElement('input'); importInput.type = 'file'; importInput.accept = 'application/json'; importInput.onchange = e => importLearnedFile(e.target.files[0]);
+  panel.appendChild(exportBtn); panel.appendChild(importInput); container.appendChild(panel);
+}
 
-            if (reply === DEFAULT_UNKNOWN) askToTeach(raw);
+function sendMessageHandler() {
+  const input = $('user-input');
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) return;
+  appendMessage(raw, 'user');
+  const reply = getReply(raw);
+  appendMessage(reply, 'bot');
+  if (reply === DEFAULT_UNKNOWN) askToTeach(raw);
+  input.value = '';
+}
 
-            input.value = '';
-        }
+function handleKeyPress(e) { if (e.key === 'Enter') sendMessageHandler(); }
 
-        function handleKeyPress(e) { if (e.key === 'Enter') sendMessage(); }
+async function init() {
+  loadLearnedFromLocalStorage();
+  await loadLearnedJson();
+  buildFuse();
+  setupUiExtras();
 
-        function normalize(s) { return (s||'').toLowerCase().replace(/[\p{P}\p{S}]/gu,' ').replace(/\s+/g,' ').trim(); }
+  const sendBtn = $('send-btn');
+  if (sendBtn) sendBtn.addEventListener('click', sendMessageHandler);
+  const input = $('user-input');
+  if (input) input.addEventListener('keydown', handleKeyPress);
+}
 
-        const RESPONSES = new Map([
-            ["halo","Halo! Ada yang bisa saya bantu?"],
-            ["siapa kamu","Saya adalah chatbot berbasis Prolog."],
-            ["siapa anda","Saya adalah chatbot berbasis Prolog."],
-            ["apa kabar","Saya tidak punya emosi, tapi saya selalu siap membantu."],
-            ["terima kasih","Sama-sama! Jika butuh bantuan lagi, tanya saja."],
-            ["apa itu chatbot","Chatbot adalah program komputer yang dirancang untuk berinteraksi dengan manusia."],
-            ["siapa pembuatmu","Saya dibuat oleh R."],
-            ["kamu bisa apa","Saya bisa membantu anda dalam hal apapun, tanyakan saja!"],
-            ["kamu suka apa","Saya tidak punya emosi, jadi saya tidak bisa suka atau tidak suka."],
-            ["saya sakit","Bnarkah? Apa gejala yang anda rasakan?"],
-            ["pusing","Mungkin anda kekurangan cairan, minum air putih ya!"],
-            ["mual","Mungkin anda makan terlalu banyak, istirahat sejenak ya!"],
-            ["saya lapar","Mungkin anda perlu makan, jangan lupa makan ya!"],
-            ["saya haus","Mungkin anda kekurangan cairan, minum air putih ya!"],
-            ["saya capek","Mungkin anda perlu istirahat, istirahat sejenak ya!"],
-            ["saya stres","Mungkin anda perlu istirahat, istirahat sejenak ya!"],
-            ["saya sedih","Mungkin anda perlu istirahat, istirahat sejenak ya!"],
-            ["saya senang","Senang mendengarnya!"],
-            ["saya bosan","Mungkin anda perlu istirahat, istirahat sejenak ya!"],
-            ["saya ingin tidur","Mungkin anda perlu istirahat, istirahat sejenak ya!"],
-            ["saya ingin makan","Mungkin anda perlu makan, jangan lupa makan ya!"],
-            ["saya ingin minum","Mungkin anda kekurangan cairan, minum air putih ya!"],
-            ["saya ingin bermain","Anda ingin bermain apa?"],
-            ["tidak tahu","Anda tidak tahu apa?"],
-            ["saya tidak tahu","Anda tidak tahu apa?"],
-            ["game","Anda ingin bermain game?"],
-            ["ya","ok"],
-            ["ok","ya"],
-            ["oke","ya"],
-            ["tidak","Baiklah"],
-            ["saya ingin belajar","Tentu, saya akan menemani"],
-            ["saya ingin bekerja","Pastikan tidak seing lembur"],
-            ["saya ingin berolahraga","Pastikan tubuh anda mendapatkan istirahat"],
-            ["saya ingin berlibur","Tentu. Tapi saya tidak bisa merekomendasikan tempat yang bagus untuk anda"],
-            ["saya ingin berwisata","Mungkin anda perlu istirahat, pergilah berlibur"],
-            ["saya ingin berbelanja","Hati-hati, jangan belanja terlalu banyak"],
-            ["saya ingin beribadah","Tentu. Lakukan dengan khusyuk"],
-            ["saya ingin berdoa","Berdoalah dengan sungguh-sungguh dan konsisten. Jangan pesimis jika tidak langsung terwujud"],
-            ["saya ingin bermeditasi","Tentu. Silahkan tutup komputer anda dan segera bermeditasi"],
-            ["saya ingin berpuasa","Anda ingin berpuasa? Tentu, saya menganjurkan melakukan puasa senin-kamis"],
-            ["apa itu prolog","Prolog adalah bahasa pemrograman logika yang digunakan untuk kecerdasan buatan dan pemrosesan bahasa alami."],
-            ["apa itu python","Python adalah bahasa pemrograman tingkat tinggi yang sering digunakan untuk pengembangan web dan ilmiah."],
-            ["apa itu java","Java adalah bahasa pemrograman yang sering digunakan untuk pengembangan aplikasi dan perangkat lunak."],
-            ["apa itu c++","C++ adalah bahasa pemrograman yang sering digunakan untuk pengembangan perangkat lunak dan game."],
-            ["apa itu javascript","JavaScript adalah bahasa pemrograman yang sering digunakan untuk pengembangan web dan interaktif."],
-            ["apa itu html","HTML adalah bahasa markup yang digunakan untuk membuat halaman web."],
-            ["apa itu css","CSS adalah bahasa stylesheet yang digunakan untuk mengatur tata letak dan tampilan halaman web."],
-            ["apa itu sql","SQL adalah bahasa query yang digunakan untuk mengakses dan mengelola database."],
-            ["apa itu php","PHP adalah bahasa pemrograman server-side yang sering digunakan untuk pengembangan web dinamis."],
-            ["apa itu ruby","Ruby adalah bahasa pemrograman yang sering digunakan untuk pengembangan web dan aplikasi."],
-            ["apa itu swift","Swift adalah bahasa pemrograman yang digunakan untuk pengembangan aplikasi iOS."],
-            ["apa itu kotlin","Kotlin adalah bahasa pemrograman yang digunakan untuk pengembangan aplikasi Android."],
-            ["apa itu go","Go adalah bahasa pemrograman yang dikembangkan oleh Google untuk pengembangan perangkat lunak."],
-            ["apa itu rust","Rust adalah bahasa pemrograman yang fokus pada keamanan dan kinerja."],
-            ["apa itu r","R adalah bahasa pemrograman yang sering digunakan untuk analisis data dan statistik."],
-            ["apa itu matlab","Matlab adalah lingkungan komputasi numerik yang sering digunakan untuk analisis data dan pemodelan matematika."],
-            ["apa itu octave","Octave adalah lingkungan komputasi numerik yang sering digunakan untuk analisis data dan pemodelan matematika."],
-            ["apa itu mathematica","Mathematica adalah lingkungan komputasi simbolik yang sering digunakan untuk matematika dan fisika."],
-            ["apa itu maple","Maple adalah lingkungan komputasi simbolik yang sering digunakan untuk matematika dan fisika."],
-            ["berapa umur kamu","Saya hanyalah program, saya tidak memiliki umur."],
-            ["apa tujuan kamu","Saya di sini untuk membantu menjawab pertanyaan kamu."],
-            ["bagaimana cara kerja kamu","Saya bekerja dengan aturan yang telah diprogram menggunakan logika Prolog."],
-            ["bagaimana caranya belajar prolog","Cobalah membaca buku-buku atau tutorial online mengenai Prolog."],
-            ["apakah kamu pintar","Saya hanya secerdas aturan yang telah diprogram, tapi saya berusaha membantu sebaik mungkin."],
-            ["bisakah kamu bercanda","Saya mencoba, meskipun humor saya mungkin terbatas."],
-            ["apakah kamu bisa belajar","Saya tidak belajar seperti manusia, tapi aturan saya dapat diperbarui oleh pengembang."],
-            ["apa bahasa pemrograman kamu","Saya didasarkan pada logika Prolog dan diintegrasikan dengan Python."],
-            ["bisakah kamu membantu pekerjaan rumah","Saya bisa membantu menjawab pertanyaan, tapi saya bukan pengganti guru."],
-            ["bagaimana cuaca hari ini","Maaf, saya tidak terhubung ke data cuaca saat ini."],
-            ["siapa presiden indonesia","Maaf, saya tidak memiliki data terkini tentang itu."],
-            ["apa itu ai","AI adalah kecerdasan buatan, teknologi yang memungkinkan mesin meniru kecerdasan manusia."],
-            ["apa kelebihan prolog","Prolog unggul dalam pemrosesan logika dan aturan berbasis pengetahuan."],
-            ["bagaimana cara menulis aturan di prolog","Aturan di Prolog ditulis dengan format head :- body."],
-            ["bisakah kamu menyimpan data","Saya tidak memiliki memori jangka panjang, tapi saya bisa merespons berdasarkan aturan."],
-            ["apakah kamu punya emosi","Tidak, saya tidak memiliki perasaan seperti manusia."],
-            ["apakah kamu bisa bermain game","Saya dirancang untuk percakapan, bukan untuk bermain game."],
-            ["bagaimana cara kerja fuzzy matching","Fuzzy matching membandingkan kemiripan string menggunakan algoritma tertentu."],
-            ["apakah kamu mengerti bahasa indonesia","Ya, saya dapat memahami pertanyaan dalam bahasa Indonesia."],
-            ["apakah kamu dapat menjawab pertanyaan matematika","Saya dapat membantu dengan beberapa soal matematika dasar."],
-            ["apa itu machine learning","Machine learning adalah cabang AI yang memungkinkan komputer belajar dari data."],
-            ["bisakah kamu menceritakan lelucon","Tentu, tapi lelucon saya mungkin agak kering."],
-            ["apa warna favorit kamu","Saya tidak memiliki preferensi warna, karena saya hanya program."],
-            ["apakah kamu suka musik","Saya tidak mendengarkan musik, tapi saya tahu banyak tentangnya."],
-            ["siapa artis favorit kamu","Saya tidak memiliki favorit, tapi saya bisa memberikan informasi tentang artis tertentu."],
-            ["apakah kamu bisa menulis puisi","Saya bisa mencoba, meskipun puisi saya mungkin sederhana."],
-            ["bisakah kamu menyusun rencana harian","Saya bisa memberikan saran umum, tapi tidak menggantikan perencanaan pribadi."],
-            ["bagaimana cara memasak nasi goreng","Cobalah menggunakan bumbu sederhana seperti bawang, cabai, dan kecap."],
-            ["apa itu cloud computing","Cloud computing adalah penyimpanan dan pemrosesan data melalui internet."],
-            ["bisakah kamu menjelaskan blockchain","Blockchain adalah teknologi buku besar digital yang aman dan terdesentralisasi."],
-            ["apa perbedaan antara ai dan ml","AI adalah konsep umum, sedangkan ML adalah metode spesifik dalam AI."],
-            ["bagaimana cara merawat tanaman","Pastikan tanaman mendapatkan cukup air dan sinar matahari."],
-            ["apakah kamu tahu film terbaru","Maaf, saya tidak memiliki akses ke data film terbaru."],
-            ["siapa penulis buku terkenal","Ada banyak, salah satunya adalah J.K. Rowling."],
-            ["apakah kamu bisa merekomendasikan buku","Tentu, saya bisa memberikan rekomendasi berdasarkan genre yang kamu suka."],
-            ["bagaimana cara belajar bahasa asing","Cobalah praktik setiap hari dan gunakan aplikasi belajar bahasa."],
-            ["apa itu internet of things","Internet of Things menghubungkan perangkat melalui internet."],
-            ["apakah kamu punya pendapat tentang politik","Saya netral dan hanya berdasarkan informasi yang diprogram."],
-            ["bisakah kamu menjelaskan ekonomi","Ekonomi adalah studi tentang produksi, distribusi, dan konsumsi barang."],
-            ["bagaimana cara membuat kopi","Cobalah menyeduh kopi dengan air panas dan tambahkan gula atau susu sesuai selera."],
-            ["apa itu startup","Startup adalah perusahaan rintisan yang inovatif dan seringkali berbasis teknologi."],
-            ["apakah kamu dapat membantu debugging","Saya bisa memberikan saran umum, tapi untuk debugging spesifik, periksa kode kamu."],
-            ["bisakah kamu menjelaskan algoritma sorting","Algoritma sorting adalah metode mengurutkan data, seperti quicksort dan mergesort."],
-            ["bagaimana cara membuat website","Cobalah belajar HTML, CSS, dan JavaScript sebagai langkah awal."],
-            ["apakah kamu bisa membuatkan kode","Saya dapat memberikan contoh kode, tapi eksekusi penuh tergantung pada sistem kamu."],
-            ["apa itu open source","Open source berarti kode sumber tersedia untuk umum dan bisa dimodifikasi."],
-            ["bisakah kamu membantu matematika","Saya bisa membantu dengan soal matematika dasar dan konsep."],
-            ["apakah kamu mengerti pertanyaan kompleks","Saya terbatas pada aturan yang telah diprogram, jadi pertanyaan kompleks mungkin sulit."],
-            ["siapa penemu internet","Internet tidak diciptakan oleh satu orang, tapi oleh banyak penemu dan inovator."],
-            ["apa itu vr","VR atau Virtual Reality adalah teknologi yang memungkinkan simulasi lingkungan digital."],
-            ["bagaimana cara menjaga kesehatan","Cobalah makan seimbang, olahraga, dan cukup istirahat."],
-            ["apakah kamu tahu resep masakan","Saya bisa memberikan resep sederhana, tapi untuk yang kompleks, silakan mencari referensi lebih lanjut."],
-            ["apa itu seo","SEO adalah optimasi mesin pencari untuk meningkatkan visibilitas situs web."],
-            ["bisakah kamu membantu dengan pekerjaan kantor","Saya bisa memberikan saran umum, tapi saya bukan pengganti asisten profesional."],
-            ["apa itu cyber security","Cyber security adalah praktik melindungi sistem komputer dari ancaman digital."],
-            ["bagaimana cara memperbaiki printer","Cobalah periksa kabel dan driver printer terlebih dahulu."],
-            ["apakah kamu tahu tren teknologi","Saya memiliki informasi dasar, tapi untuk tren terbaru, cek sumber berita terpercaya."],
-            ["apa perbedaan antara laptop dan desktop","Laptop portabel, sementara desktop biasanya lebih bertenaga dan fleksibel."],
-            ["bagaimana cara mengatasi stres","Cobalah relaksasi, olahraga, atau berbicara dengan teman."],
-            ["apakah kamu mengerti bahasa pemrograman lain","Saat ini, saya terintegrasi dengan Prolog dan Python."],
-            ["apa itu iot","IoT atau Internet of Things adalah konsep menghubungkan perangkat melalui internet."],
-            ["bisakah kamu menyarankan film untuk ditonton","Cobalah genre yang kamu sukai, misalnya aksi atau komedi."],
-            ["apa manfaat olahraga","Olahraga dapat meningkatkan kesehatan fisik dan mental."],
-            ["apakah kamu bisa berbicara bahasa inggris","Ya, saya bisa memahami dan menjawab dalam bahasa Inggris."],
-            ["bagaimana cara menjadi programmer","Mulailah dengan belajar dasar-dasar pemrograman dan praktik secara konsisten."],
-            ["apa itu big data","Big Data merujuk pada volume data yang sangat besar dan kompleks untuk diolah."],
-            ["bisakah kamu menjelaskan cloud computing","Cloud Computing melibatkan penyimpanan dan pemrosesan data melalui internet."],
-            ["apa yang dimaksud dengan agile","Agile adalah metodologi pengembangan perangkat lunak yang adaptif dan iteratif."]
-        ]);
-
-        let LEARNED = new Map();
-
-        function loadLearnedFromLocalStorage() {
-            try {
-                const raw = localStorage.getItem('chatbot_learned');
-                if (!raw) return;
-                const obj = JSON.parse(raw);
-                Object.keys(obj).forEach(k => LEARNED.set(k, obj[k]));
-            } catch (e) { console.warn(e); }
-        }
-
-        function saveLearnedToLocalStorage() {
-            try { localStorage.setItem('chatbot_learned', JSON.stringify(Object.fromEntries(LEARNED))); } catch (e) { console.warn(e); }
-        }
-
-        async function loadLearnedJson() {
-            try {
-                const res = await fetch('learned.json', { cache: 'no-store' });
-                if (!res.ok) return;
-                const obj = await res.json();
-                Object.keys(obj).forEach(k => { if (!LEARNED.has(k)) LEARNED.set(k, obj[k]); });
-            } catch (e) { /* ignore */ }
-        }
-
-        let fuse = null;
-        function buildFuse() {
-            const keys = Array.from(new Set([...RESPONSES.keys(), ...LEARNED.keys()]));
-            const list = keys.map(k => ({ k }));
-            if (typeof Fuse !== 'undefined') {
-                try { fuse = new Fuse(list, { keys: ['k'], threshold: 0.4, distance: 100 }); } catch (e) { fuse = null; }
-            } else fuse = null;
-        }
-
-        function getReply(raw) {
-            const key = normalize(raw);
-            if (!key) return DEFAULT_UNKNOWN;
-
-            if (LEARNED.has(key)) return LEARNED.get(key);
-            if (RESPONSES.has(key)) return RESPONSES.get(key);
-
-            for (const w of key.split(' ')) {
-                if (LEARNED.has(w)) return LEARNED.get(w);
-                if (RESPONSES.has(w)) return RESPONSES.get(w);
-            }
-
-            if (fuse) {
-                const r = fuse.search(key, { limit: 1 });
-                if (r && r.length) {
-                    const m = r[0].item.k;
-                    if (LEARNED.has(m)) return LEARNED.get(m);
-                    if (RESPONSES.has(m)) return RESPONSES.get(m);
-                }
-            }
-
-            return DEFAULT_UNKNOWN;
-        }
-
-        function askToTeach(original) {
-            if (!confirm('Saya tidak tahu jawaban untuk: "' + original + '". Mau mengajari saya jawaban untuk itu?')) return;
-            const answer = prompt('Masukkan jawaban untuk: "' + original + '"');
-            if (!answer) return;
-            const key = normalize(original);
-            LEARNED.set(key, answer);
-            saveLearnedToLocalStorage();
-            buildFuse();
-            appendMessage('Terima kasih, saya sudah belajar: "' + original + '" → "' + answer + '"', 'bot');
-        }
-
-        function exportLearnedFile() {
-            const blob = new Blob([JSON.stringify(Object.fromEntries(LEARNED), null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = 'learned.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-        }
-
-        function importLearnedFile(file) {
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = e => {
-                try {
-                    const obj = JSON.parse(e.target.result);
-                    Object.keys(obj).forEach(k => LEARNED.set(k, obj[k]));
-                    saveLearnedToLocalStorage(); buildFuse();
-                    appendMessage('Imported learned data (' + Object.keys(obj).length + ' entries).', 'bot');
-                } catch (err) { appendMessage('Gagal mengimpor file: ' + err.message, 'bot'); }
-            };
-            reader.readAsText(file);
-        }
-
-        function setupUiExtras() {
-            const container = document.querySelector('.chat-container');
-            const panel = document.createElement('div'); panel.style.display = 'flex'; panel.style.gap = '6px'; panel.style.padding = '6px';
-            const exportBtn = document.createElement('button'); exportBtn.type = 'button'; exportBtn.innerText = 'Export learned'; exportBtn.onclick = exportLearnedFile;
-            const importInput = document.createElement('input'); importInput.type = 'file'; importInput.accept = 'application/json'; importInput.onchange = e => importLearnedFile(e.target.files[0]);
-            panel.appendChild(exportBtn); panel.appendChild(importInput); container.appendChild(panel);
-        }
-
-        async function init() {
-            loadLearnedFromLocalStorage();
-            await loadLearnedJson();
-            buildFuse();
-            setupUiExtras();
-        }
-
-        init();
-                Object.keys(obj).forEach(k => LEARNED.set(k, obj[k]));
-
-                saveLearnedToLocalStorage(); buildFuse();
+init();
 
